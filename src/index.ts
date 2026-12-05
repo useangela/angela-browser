@@ -1,5 +1,5 @@
 /**
- * @fin-integrity/browser — frontend tracing SDK.
+ * @useangela/browser — frontend tracing SDK.
  *
  * Generates a trace id for a checkout and emits lightweight breadcrumbs from the
  * browser, authenticated by a PUBLISHABLE key (safe to ship in client JS). The
@@ -20,7 +20,7 @@ export interface ClientEvent {
 }
 
 export interface BrowserConfig {
-  /** Publishable key (fi_pk_live_… / fi_pk_test_…). Safe to expose in the browser. */
+  /** Publishable key (ag_pk_live_… / ag_pk_test_…). Safe to expose in the browser. */
   publicKey?: string;
   /** Ingest base URL. `/v1/client-events` is appended. */
   endpoint?: string;
@@ -41,7 +41,7 @@ export interface BrowserConfig {
   transport?: (batch: ClientEvent[]) => void | Promise<void>;
 }
 
-const DEFAULT_ENDPOINT = "https://ingest.fin-integrity.com";
+const DEFAULT_ENDPOINT = "https://ingest.useangela.com";
 /** Cap on retained delivered breadcrumbs — inspect() is a debugging aid, not a log. */
 const SENT_HISTORY_LIMIT = 500;
 
@@ -49,9 +49,9 @@ const SENT_HISTORY_LIMIT = 500;
 export class SecretKeyError extends Error {
   constructor() {
     super(
-      "fin-integrity: a SECRET key (fi_sk_…) was passed to the browser SDK. It has NOT been sent " +
+      "angela: a SECRET key (ag_sk_…) was passed to the browser SDK. It has NOT been sent " +
         "anywhere, and client events are disabled. Secret keys must never ship in client JS — " +
-        "rotate this key and use a publishable key (fi_pk_…) here.",
+        "rotate this key and use a publishable key (ag_pk_…) here.",
     );
     this.name = "SecretKeyError";
   }
@@ -64,7 +64,7 @@ export class RejectedEventsError extends Error {
     readonly batchSize: number,
   ) {
     const detail = rejected.map((r) => `${r.event_id}: ${r.error}`).join("; ");
-    super(`fin-integrity: ingest rejected ${rejected.length}/${batchSize} client event(s) — ${detail}`);
+    super(`angela: ingest rejected ${rejected.length}/${batchSize} client event(s) — ${detail}`);
     this.name = "RejectedEventsError";
   }
 }
@@ -74,7 +74,7 @@ export interface RejectedEvent {
   error: string;
 }
 
-export class FinIntegrityBrowser {
+export class AngelaBrowser {
   private readonly publicKey: string;
   private readonly endpoint: string;
   private readonly environment?: string;
@@ -98,10 +98,10 @@ export class FinIntegrityBrowser {
     this.debug = cfg.debug ?? false;
     this.onError = typeof cfg.onError === "function"
       ? (e) => { try { cfg.onError!(e); } catch { /* an onError that throws is still not the page's problem */ } }
-      : (e) => { if (this.debug) console.warn("[fin-integrity]", e); };
+      : (e) => { if (this.debug) console.warn("[angela]", e); };
 
     const key = typeof cfg.publicKey === "string" ? cfg.publicKey.trim() : "";
-    if (key.startsWith("fi_sk_")) {
+    if (key.startsWith("ag_sk_")) {
       // Never retain it: it must not reach a header, a log, or a stack trace.
       this.publicKey = "";
       this.deliveryDisabled = new SecretKeyError();
@@ -173,7 +173,7 @@ export class FinIntegrityBrowser {
       // Ingest silently skips breadcrumbs without a name, so a nameless one would
       // vanish server-side with a 200. Reject it here where it can be reported.
       if (typeof name !== "string" || name.length === 0) {
-        throw new Error("fin-integrity: breadcrumb name must be a non-empty string");
+        throw new Error("angela: breadcrumb name must be a non-empty string");
       }
       const trace_id = typeof o.traceId === "string" && o.traceId ? o.traceId : this.trace();
       this.enqueue({
@@ -209,7 +209,7 @@ export class FinIntegrityBrowser {
     if (this.dropped > 0) {
       const n = this.dropped;
       this.dropped = 0;
-      this.onError(new Error(`fin-integrity: dropped ${n} breadcrumb(s) — queue full (maxQueueSize)`));
+      this.onError(new Error(`angela: dropped ${n} breadcrumb(s) — queue full (maxQueueSize)`));
     }
     // Splice first: a concurrent flush must not send the same batch twice.
     const pending = this.queue.splice(0, this.queue.length);
@@ -253,14 +253,14 @@ export class FinIntegrityBrowser {
     if (!res.ok) {
       // Ignoring the status hides a revoked key or a bad payload behind a
       // success log while every breadcrumb goes nowhere.
-      throw new Error(`fin-integrity ingest ${res.status}: ${await safeText(res)}`);
+      throw new Error(`angela ingest ${res.status}: ${await safeText(res)}`);
     }
     // A 200 means the batch was received, NOT that every breadcrumb was stored:
     // ingest validates per event and skips the ones it can't use. Treating 200 as
     // total success hides dropped money-adjacent events behind a success log.
     const rejected = await rejectedFrom(res, batch);
     if (rejected.length > 0) throw new RejectedEventsError(rejected, batch.length);
-    if (this.debug) console.log(`[fin-integrity] delivered ${batch.length} client event(s)`);
+    if (this.debug) console.log(`[angela] delivered ${batch.length} client event(s)`);
   }
 
   /** Drain and stop the client (timers + page listeners). Call before discarding it. */
@@ -346,7 +346,7 @@ function cleanEnvironment(raw: unknown): string | undefined {
 }
 
 function newTraceId(): string {
-  return "fi_txn_" + randomHex();
+  return "ag_txn_" + randomHex();
 }
 
 function randomHex(): string {
@@ -361,16 +361,16 @@ function randomHex(): string {
   return Date.now().toString(16) + Math.floor(Math.random() * 1e16).toString(16);
 }
 
-let current: FinIntegrityBrowser | undefined;
+let current: AngelaBrowser | undefined;
 
 /** Create and configure the browser client (also stored as the module singleton). */
-export function init(config?: BrowserConfig): FinIntegrityBrowser {
-  current = new FinIntegrityBrowser(config);
+export function init(config?: BrowserConfig): AngelaBrowser {
+  current = new AngelaBrowser(config);
   return current;
 }
 
 /** The client from the most recent init(). */
-export function getClient(): FinIntegrityBrowser {
-  if (!current) throw new Error("fin-integrity: call init() before getClient()");
+export function getClient(): AngelaBrowser {
+  if (!current) throw new Error("angela: call init() before getClient()");
   return current;
 }

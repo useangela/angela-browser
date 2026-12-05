@@ -1,7 +1,7 @@
 {
-  "name": "@fin-integrity/browser",
+  "name": "@useangela/browser",
   "version": "0.1.0",
-  "description": "Frontend tracing SDK for fin-integrity — trace a transaction from the browser all the way to your ledger.",
+  "description": "Frontend tracing SDK for angela — trace a transaction from the browser all the way to your ledger.",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
@@ -22,9 +22,9 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
-  "keywords": ["fin-integrity", "reconciliation", "tracing", "payments", "frontend", "browser", "sdk"],
+  "keywords": ["angela", "reconciliation", "tracing", "payments", "frontend", "browser", "sdk"],
   "license": "MIT",
-  "repository": { "type": "git", "url": "https://github.com/HatemSaadallah/fin-integrity-browser" },
+  "repository": { "type": "git", "url": "https://github.com/useangela/angela-browser" },
   "devDependencies": {
     "tsup": "^8.0.0",
     "typescript": "^5.4.0",

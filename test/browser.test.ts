@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { FinIntegrityBrowser, RejectedEventsError, SecretKeyError, init, getClient } from "../src/index";
+import { AngelaBrowser, RejectedEventsError, SecretKeyError, init, getClient } from "../src/index";
 import type { ClientEvent } from "../src/index";
 
 /** Collects batches a flush would deliver. */
@@ -16,11 +16,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("FinIntegrityBrowser", () => {
+describe("AngelaBrowser", () => {
   it("startCheckout returns a trace id and emits checkout_started", () => {
-    const fi = new FinIntegrityBrowser({ transport: () => {} });
+    const fi = new AngelaBrowser({ transport: () => {} });
     const traceId = fi.startCheckout({ reference: "order_1" });
-    expect(traceId).toMatch(/^fi_txn_/);
+    expect(traceId).toMatch(/^ag_txn_/);
     const events = fi.inspect();
     expect(events).toHaveLength(1);
     expect(events[0].name).toBe("checkout_started");
@@ -29,25 +29,25 @@ describe("FinIntegrityBrowser", () => {
   });
 
   it("tags breadcrumbs with a configured environment", () => {
-    const fi = new FinIntegrityBrowser({ transport: () => {}, environment: "staging" });
+    const fi = new AngelaBrowser({ transport: () => {}, environment: "staging" });
     fi.breadcrumb("checkout_started");
     expect(fi.inspect()[0].environment).toBe("staging");
   });
 
   it("omits environment when unset (server defaults to production)", () => {
-    const fi = new FinIntegrityBrowser({ transport: () => {} });
+    const fi = new AngelaBrowser({ transport: () => {} });
     fi.breadcrumb("checkout_started");
     expect(fi.inspect()[0].environment).toBeUndefined();
   });
 
   it("drops an invalid environment rather than sending a bad tag", () => {
-    const fi = new FinIntegrityBrowser({ transport: () => {}, environment: "bad env" });
+    const fi = new AngelaBrowser({ transport: () => {}, environment: "bad env" });
     fi.breadcrumb("checkout_started");
     expect(fi.inspect()[0].environment).toBeUndefined();
   });
 
   it("breadcrumbs share the current trace id", () => {
-    const fi = new FinIntegrityBrowser({ transport: () => {} });
+    const fi = new AngelaBrowser({ transport: () => {} });
     const traceId = fi.startCheckout();
     fi.breadcrumb("redirect_to_processor");
     fi.breadcrumb("client_confirmed", { last4: "4242" });
@@ -59,7 +59,7 @@ describe("FinIntegrityBrowser", () => {
 
   it("flush delivers the batch through the transport and never throws", async () => {
     const t = capture();
-    const fi = new FinIntegrityBrowser({ transport: t.transport });
+    const fi = new AngelaBrowser({ transport: t.transport });
     fi.breadcrumb("checkout_started");
     await fi.flush();
     expect(t.sent).toHaveLength(1);
@@ -68,7 +68,7 @@ describe("FinIntegrityBrowser", () => {
 
   it("is fail-open: a throwing transport does not propagate", async () => {
     const errors: unknown[] = [];
-    const fi = new FinIntegrityBrowser({
+    const fi = new AngelaBrowser({
       transport: () => { throw new Error("network down"); },
       onError: (e) => errors.push(e),
     });
@@ -80,14 +80,14 @@ describe("FinIntegrityBrowser", () => {
 
 describe("trace id", () => {
   it("mints unique ids", () => {
-    const fi = new FinIntegrityBrowser({ transport: () => {} });
-    const ids = new Set(Array.from({ length: 500 }, () => new FinIntegrityBrowser({ transport: () => {} }).trace()));
+    const fi = new AngelaBrowser({ transport: () => {} });
+    const ids = new Set(Array.from({ length: 500 }, () => new AngelaBrowser({ transport: () => {} }).trace()));
     expect(ids.size).toBe(500);
-    expect(fi.trace()).toMatch(/^fi_txn_[0-9a-f]{32}$/);
+    expect(fi.trace()).toMatch(/^ag_txn_[0-9a-f]{32}$/);
   });
 
   it("a second startCheckout starts a new trace and does not leak the previous one", () => {
-    const fi = new FinIntegrityBrowser({ transport: () => {} });
+    const fi = new AngelaBrowser({ transport: () => {} });
     const first = fi.startCheckout({ reference: "order_1" });
     fi.breadcrumb("card_entered");
     const second = fi.startCheckout({ reference: "order_2" });
@@ -103,24 +103,24 @@ describe("trace id", () => {
   });
 
   it("honours a caller-supplied trace id (backend originated the trace)", () => {
-    const fi = new FinIntegrityBrowser({ transport: () => {} });
-    const id = fi.startCheckout({ traceId: "fi_txn_from_backend" });
-    expect(id).toBe("fi_txn_from_backend");
-    expect(fi.inspect()[0].trace_id).toBe("fi_txn_from_backend");
+    const fi = new AngelaBrowser({ transport: () => {} });
+    const id = fi.startCheckout({ traceId: "ag_txn_from_backend" });
+    expect(id).toBe("ag_txn_from_backend");
+    expect(fi.inspect()[0].trace_id).toBe("ag_txn_from_backend");
   });
 
   it("breadcrumbs before any startCheckout get an implicit trace, which startCheckout then supersedes", () => {
-    const fi = new FinIntegrityBrowser({ transport: () => {} });
+    const fi = new AngelaBrowser({ transport: () => {} });
     fi.breadcrumb("page_view");
     const implicit = fi.inspect()[0].trace_id;
-    expect(implicit).toMatch(/^fi_txn_/);
+    expect(implicit).toMatch(/^ag_txn_/);
     const checkout = fi.startCheckout();
     expect(checkout).not.toBe(implicit); // pre-checkout crumbs are not part of the checkout trace
   });
 
   it("the trace survives across flushes", async () => {
     const t = capture();
-    const fi = new FinIntegrityBrowser({ transport: t.transport });
+    const fi = new AngelaBrowser({ transport: t.transport });
     const traceId = fi.startCheckout();
     await fi.flush();
     fi.breadcrumb("processor_returned");
@@ -133,15 +133,15 @@ describe("trace id", () => {
 
 describe("fail-open contract", () => {
   it("survives junk config without throwing into the page", () => {
-    expect(() => new FinIntegrityBrowser(null as never)).not.toThrow();
-    expect(() => new FinIntegrityBrowser("nonsense" as never)).not.toThrow();
-    expect(() => new FinIntegrityBrowser({ flushMs: -1, onError: "not a function" as never })).not.toThrow();
-    expect(() => new FinIntegrityBrowser({ transport: "nope" as never }).breadcrumb("x")).not.toThrow();
-    expect(new FinIntegrityBrowser(null as never).startCheckout()).toMatch(/^fi_txn_/);
+    expect(() => new AngelaBrowser(null as never)).not.toThrow();
+    expect(() => new AngelaBrowser("nonsense" as never)).not.toThrow();
+    expect(() => new AngelaBrowser({ flushMs: -1, onError: "not a function" as never })).not.toThrow();
+    expect(() => new AngelaBrowser({ transport: "nope" as never }).breadcrumb("x")).not.toThrow();
+    expect(new AngelaBrowser(null as never).startCheckout()).toMatch(/^ag_txn_/);
   });
 
   it("an onError that itself throws does not reach the page", async () => {
-    const fi = new FinIntegrityBrowser({
+    const fi = new AngelaBrowser({
       transport: () => { throw new Error("network down"); },
       onError: () => { throw new Error("bad handler"); },
     });
@@ -151,7 +151,7 @@ describe("fail-open contract", () => {
 
   it("a rejecting async transport is caught", async () => {
     const errors: unknown[] = [];
-    const fi = new FinIntegrityBrowser({
+    const fi = new AngelaBrowser({
       transport: async () => { throw new Error("fetch rejected"); },
       onError: (e) => errors.push(e),
     });
@@ -162,7 +162,7 @@ describe("fail-open contract", () => {
 
   it("a nameless breadcrumb is rejected here, not silently skipped by ingest", () => {
     const errors: unknown[] = [];
-    const fi = new FinIntegrityBrowser({ transport: () => {}, onError: (e) => errors.push(e) });
+    const fi = new AngelaBrowser({ transport: () => {}, onError: (e) => errors.push(e) });
     expect(() => fi.breadcrumb("")).not.toThrow();
     expect(() => fi.breadcrumb(undefined as never)).not.toThrow();
     expect(fi.inspect()).toHaveLength(0); // never queued — ingest would drop it inside a 200
@@ -172,7 +172,7 @@ describe("fail-open contract", () => {
   it("a circular payload keeps its breadcrumb and does not poison the rest of the batch", async () => {
     const errors: unknown[] = [];
     const t = capture();
-    const fi = new FinIntegrityBrowser({ transport: t.transport, onError: (e) => errors.push(e) });
+    const fi = new AngelaBrowser({ transport: t.transport, onError: (e) => errors.push(e) });
     const circular: Record<string, unknown> = { order: "o1" };
     circular.self = circular;
     const traceId = fi.startCheckout();
@@ -189,7 +189,7 @@ describe("fail-open contract", () => {
   });
 
   it("tolerates null/odd breadcrumb args", () => {
-    const fi = new FinIntegrityBrowser({ transport: () => {} });
+    const fi = new AngelaBrowser({ transport: () => {} });
     expect(() => fi.breadcrumb("a", null as never)).not.toThrow();
     expect(() => fi.breadcrumb("b", undefined, null as never)).not.toThrow();
     expect(() => fi.startCheckout(null as never)).not.toThrow();
@@ -199,7 +199,7 @@ describe("fail-open contract", () => {
   it("no fetch in the environment fails open", async () => {
     const errors: unknown[] = [];
     vi.stubGlobal("fetch", undefined);
-    const fi = new FinIntegrityBrowser({ publicKey: "fi_pk_test_1", onError: (e) => errors.push(e) });
+    const fi = new AngelaBrowser({ publicKey: "ag_pk_test_1", onError: (e) => errors.push(e) });
     fi.breadcrumb("x");
     await expect(fi.flush()).resolves.toBeUndefined();
     expect(String(errors[0])).toContain("no fetch");
@@ -208,7 +208,7 @@ describe("fail-open contract", () => {
   it("a rejecting fetch fails open", async () => {
     const errors: unknown[] = [];
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("NetworkError")));
-    const fi = new FinIntegrityBrowser({ publicKey: "fi_pk_test_1", onError: (e) => errors.push(e) });
+    const fi = new AngelaBrowser({ publicKey: "ag_pk_test_1", onError: (e) => errors.push(e) });
     fi.breadcrumb("x");
     await expect(fi.flush()).resolves.toBeUndefined();
     expect(String(errors[0])).toContain("NetworkError");
@@ -219,13 +219,13 @@ describe("publishable key handling", () => {
   it("sends a publishable key as a bearer token to /v1/client-events", async () => {
     const fetchMock = vi.fn().mockResolvedValue(json({ accepted: 1 }));
     vi.stubGlobal("fetch", fetchMock);
-    const fi = new FinIntegrityBrowser({ publicKey: "fi_pk_test_abc", endpoint: "https://ingest.example.com/" });
+    const fi = new AngelaBrowser({ publicKey: "ag_pk_test_abc", endpoint: "https://ingest.example.com/" });
     fi.startCheckout({ reference: "order_1" });
     await fi.flush();
 
     const [url, opts] = fetchMock.mock.calls[0];
     expect(url).toBe("https://ingest.example.com/v1/client-events"); // trailing slash collapsed
-    expect(opts.headers.authorization).toBe("Bearer fi_pk_test_abc");
+    expect(opts.headers.authorization).toBe("Bearer ag_pk_test_abc");
     expect(opts.keepalive).toBe(true);
   });
 
@@ -234,13 +234,13 @@ describe("publishable key handling", () => {
     const fetchMock = vi.fn().mockResolvedValue(json({ accepted: 1 }));
     vi.stubGlobal("fetch", fetchMock);
 
-    let fi!: FinIntegrityBrowser;
-    expect(() => { fi = new FinIntegrityBrowser({ publicKey: "fi_sk_live_supersecret", onError: (e) => errors.push(e) }); })
+    let fi!: AngelaBrowser;
+    expect(() => { fi = new AngelaBrowser({ publicKey: "ag_sk_live_supersecret", onError: (e) => errors.push(e) }); })
       .not.toThrow();
     expect(errors[0]).toBeInstanceOf(SecretKeyError);
 
     const traceId = fi.startCheckout({ reference: "order_1" });
-    expect(traceId).toMatch(/^fi_txn_/); // the page keeps working
+    expect(traceId).toMatch(/^ag_txn_/); // the page keeps working
     await expect(fi.flush()).resolves.toBeUndefined();
 
     expect(fetchMock).not.toHaveBeenCalled(); // the secret never left the page
@@ -250,10 +250,10 @@ describe("publishable key handling", () => {
   });
 
   it("a secret key does not disable the trace id itself", () => {
-    const fi = new FinIntegrityBrowser({ publicKey: "fi_sk_live_x", onError: () => {} });
+    const fi = new AngelaBrowser({ publicKey: "ag_sk_live_x", onError: () => {} });
     fi.breadcrumb("card_entered");
     expect(fi.inspect()).toHaveLength(1);
-    expect(fi.trace()).toMatch(/^fi_txn_/);
+    expect(fi.trace()).toMatch(/^ag_txn_/);
   });
 });
 
@@ -261,7 +261,7 @@ describe("delivery and the 200-is-not-success trap", () => {
   it("surfaces per-event rejections hidden inside a 200 (accepted < sent)", async () => {
     const errors: unknown[] = [];
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ accepted: 1 })));
-    const fi = new FinIntegrityBrowser({ publicKey: "fi_pk_test_1", onError: (e) => errors.push(e) });
+    const fi = new AngelaBrowser({ publicKey: "ag_pk_test_1", onError: (e) => errors.push(e) });
     fi.startCheckout();
     fi.breadcrumb("client_confirmed");
     fi.breadcrumb("done");
@@ -276,7 +276,7 @@ describe("delivery and the 200-is-not-success trap", () => {
   it("a fully accepted 200 reports nothing", async () => {
     const errors: unknown[] = [];
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ accepted: 2 })));
-    const fi = new FinIntegrityBrowser({ publicKey: "fi_pk_test_1", onError: (e) => errors.push(e) });
+    const fi = new AngelaBrowser({ publicKey: "ag_pk_test_1", onError: (e) => errors.push(e) });
     fi.startCheckout();
     fi.breadcrumb("done");
     await fi.flush();
@@ -291,7 +291,7 @@ describe("delivery and the 200-is-not-success trap", () => {
         { event_id: "e2", status: "rejected", error: "missing trace_id" },
       ],
     })));
-    const fi = new FinIntegrityBrowser({ publicKey: "fi_pk_test_1", onError: (e) => errors.push(e) });
+    const fi = new AngelaBrowser({ publicKey: "ag_pk_test_1", onError: (e) => errors.push(e) });
     fi.startCheckout();
     fi.breadcrumb("done");
     await fi.flush();
@@ -303,7 +303,7 @@ describe("delivery and the 200-is-not-success trap", () => {
   it("an unparseable 200 body is not treated as a rejection", async () => {
     const errors: unknown[] = [];
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("OK", { status: 200 })));
-    const fi = new FinIntegrityBrowser({ publicKey: "fi_pk_test_1", onError: (e) => errors.push(e) });
+    const fi = new AngelaBrowser({ publicKey: "ag_pk_test_1", onError: (e) => errors.push(e) });
     fi.breadcrumb("x");
     await fi.flush();
     expect(errors).toEqual([]);
@@ -312,7 +312,7 @@ describe("delivery and the 200-is-not-success trap", () => {
   it("a non-2xx (revoked key) is reported instead of being read as success", async () => {
     const errors: unknown[] = [];
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ error: "invalid or revoked publishable key" }, 401)));
-    const fi = new FinIntegrityBrowser({ publicKey: "fi_pk_test_revoked", onError: (e) => errors.push(e) });
+    const fi = new AngelaBrowser({ publicKey: "ag_pk_test_revoked", onError: (e) => errors.push(e) });
     fi.startCheckout();
     await expect(fi.flush()).resolves.toBeUndefined();
     expect(String(errors[0])).toContain("401");
@@ -322,7 +322,7 @@ describe("delivery and the 200-is-not-success trap", () => {
   it("emits the envelope ingestClientEvents accepts", async () => {
     const fetchMock = vi.fn().mockResolvedValue(json({ accepted: 1 }));
     vi.stubGlobal("fetch", fetchMock);
-    const fi = new FinIntegrityBrowser({ publicKey: "fi_pk_test_1" });
+    const fi = new AngelaBrowser({ publicKey: "ag_pk_test_1" });
     const traceId = fi.startCheckout({ reference: "order_1", data: { cart: 3 } });
     await fi.flush();
 
@@ -343,7 +343,7 @@ describe("delivery and the 200-is-not-success trap", () => {
 describe("queue and batching", () => {
   it("chunks a batch below the ingest request cap", async () => {
     const t = capture();
-    const fi = new FinIntegrityBrowser({ transport: t.transport, maxBatchSize: 10 });
+    const fi = new AngelaBrowser({ transport: t.transport, maxBatchSize: 10 });
     for (let i = 0; i < 25; i++) fi.breadcrumb(`step_${i}`);
     await fi.flush();
     expect(t.sent.map((b) => b.length)).toEqual([10, 10, 5]);
@@ -353,7 +353,7 @@ describe("queue and batching", () => {
   it("caps the queue, drops oldest, and reports the drop rather than hiding it", async () => {
     const errors: unknown[] = [];
     const t = capture();
-    const fi = new FinIntegrityBrowser({ transport: t.transport, maxQueueSize: 5, onError: (e) => errors.push(e) });
+    const fi = new AngelaBrowser({ transport: t.transport, maxQueueSize: 5, onError: (e) => errors.push(e) });
     for (let i = 0; i < 8; i++) fi.breadcrumb(`step_${i}`);
     expect(fi.droppedCount()).toBe(3);
     await fi.flush();
@@ -362,7 +362,7 @@ describe("queue and batching", () => {
   });
 
   it("does not grow memory without bound on a long-lived page", async () => {
-    const fi = new FinIntegrityBrowser({ transport: () => {} });
+    const fi = new AngelaBrowser({ transport: () => {} });
     for (let i = 0; i < 1200; i++) {
       fi.breadcrumb(`step_${i}`);
       await fi.flush();
@@ -372,7 +372,7 @@ describe("queue and batching", () => {
 
   it("concurrent flushes do not deliver the same breadcrumb twice", async () => {
     const t = capture();
-    const fi = new FinIntegrityBrowser({
+    const fi = new AngelaBrowser({
       transport: async (b) => { await new Promise((r) => setTimeout(r, 5)); t.sent.push(b); },
     });
     fi.startCheckout();
@@ -384,7 +384,7 @@ describe("queue and batching", () => {
 
   it("flushing an empty queue is a no-op", async () => {
     const t = capture();
-    const fi = new FinIntegrityBrowser({ transport: t.transport });
+    const fi = new AngelaBrowser({ transport: t.transport });
     await fi.flush();
     fi.breadcrumb("x");
     await fi.flush();
@@ -398,7 +398,7 @@ describe("queue and batching", () => {
     const errors: unknown[] = [];
     let fail = true;
     const t = capture();
-    const fi = new FinIntegrityBrowser({
+    const fi = new AngelaBrowser({
       transport: (b) => { if (fail) throw new Error("offline"); t.sent.push(b); },
       onError: (e) => errors.push(e),
     });
@@ -415,7 +415,7 @@ describe("queue and batching", () => {
   it("one failing chunk does not stop later chunks", async () => {
     const t = capture();
     let n = 0;
-    const fi = new FinIntegrityBrowser({
+    const fi = new AngelaBrowser({
       transport: (b) => { if (n++ === 0) throw new Error("blip"); t.sent.push(b); },
       maxBatchSize: 2,
       onError: () => {},
@@ -434,7 +434,7 @@ describe("page lifecycle", () => {
     vi.stubGlobal("document", { visibilityState: "visible" });
 
     const t = capture();
-    const fi = new FinIntegrityBrowser({ transport: t.transport });
+    const fi = new AngelaBrowser({ transport: t.transport });
     fi.startCheckout();
 
     handlers.visibilitychange!.forEach((h) => h()); // still visible — nothing to drain
@@ -458,7 +458,7 @@ describe("page lifecycle", () => {
     vi.stubGlobal("removeEventListener", (ev: string) => { removed.push(ev); });
 
     const t = capture();
-    const fi = new FinIntegrityBrowser({ transport: t.transport, flushMs: 1 });
+    const fi = new AngelaBrowser({ transport: t.transport, flushMs: 1 });
     fi.breadcrumb("last_crumb");
     await fi.shutdown();
 
